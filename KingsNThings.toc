@@ -2,7 +2,7 @@
 ## Title: Kings-n-Things
 ## Notes: Buff bar for the raid buffs and consumables you should have
 ## Author: Petar Petrov
-## Version: 1.0.1
+## Version: 1.0.2
 ## OptionalDeps: Rally, ElvUI
 ## SavedVariables: KingsNThingsDB
 

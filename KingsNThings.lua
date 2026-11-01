@@ -401,7 +401,8 @@ local function PlaceBarIcon(f, i)
 	local horiz, flip = db.horiz, db.flip
 	local step = (i - 1) * (IconSize() + BAR_GAP)
 	Size(f, IconSize(), IconSize())
-	f.time:SetFont(DAMAGE_TEXT_FONT or STANDARD_TEXT_FONT, TextSize(), "OUTLINE") -- the combat text font
+	-- Blizzard's default combat text font (the CombatTextFont object), at our size
+	f.time:SetFont((CombatTextFont and CombatTextFont:GetFont()) or DAMAGE_TEXT_FONT or STANDARD_TEXT_FONT, TextSize(), "OUTLINE")
 	f:ClearAllPoints()
 	f.time:ClearAllPoints()
 	if horiz then

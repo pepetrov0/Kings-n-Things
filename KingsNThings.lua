@@ -1,10 +1,8 @@
 --[[ Kings-n-Things - buff bar for raid buffs and consumables (WotLK 3.3.5)
      A column of icons for the buffs you should have: grayed out while you
      lack one, in colour with a cooldown sweep and the time left while you
-     have it. A buff is
-     shown when the class that casts it is in the group. Blessings and
-     shouts follow Rally's assignments when Rally is loaded, otherwise the
-     same priority Rally's auto-assign uses.
+     have it. A buff is shown when the class that casts it is in the
+     group: all four blessings with a paladin, both shouts with a warrior.
      /knt on|off   show or hide the bar
      Shift-drag to move (snaps to the screen centre lines), right-click for
      options.
@@ -50,23 +48,11 @@ local SPELL_IDS = {
 	BSHOUT = 6673, CSHOUT = 469, HORN = 57330,
 }
 
--- without Rally: paladin #1 (by name) gives entry 1 for my class, #2 entry 2, ...
--- (the same priority as Rally's auto-assign)
-local PALADIN_PRIORITY = {
-	WARRIOR     = { "KINGS", "MIGHT", "SANC" },
-	DEATHKNIGHT = { "KINGS", "MIGHT", "SANC" },
-	ROGUE       = { "KINGS", "MIGHT" },
-	HUNTER      = { "KINGS", "MIGHT", "WISDOM" },
-	PALADIN     = { "KINGS", "WISDOM", "MIGHT", "SANC" },
-	SHAMAN      = { "KINGS", "WISDOM", "MIGHT" },
-	DRUID       = { "KINGS", "WISDOM", "MIGHT" },
-	PRIEST      = { "KINGS", "WISDOM" },
-	MAGE        = { "KINGS", "WISDOM" },
-	WARLOCK     = { "KINGS", "WISDOM" },
-}
-
 local BAR_ORDER = { "KINGS", "MIGHT", "WISDOM", "SANC", "FORT", "SPIRIT", "SHADOW", "MARK", "THORNS", "AI", "BSHOUT", "CSHOUT", "HORN" }
-local BAR_CASTER = { FORT = "PRIEST", SPIRIT = "PRIEST", SHADOW = "PRIEST", MARK = "DRUID", THORNS = "DRUID", AI = "MAGE", HORN = "DEATHKNIGHT" }
+local BAR_CASTER = {
+	KINGS = "PALADIN", MIGHT = "PALADIN", WISDOM = "PALADIN", SANC = "PALADIN",
+	BSHOUT = "WARRIOR", CSHOUT = "WARRIOR",
+	FORT = "PRIEST", SPIRIT = "PRIEST", SHADOW = "PRIEST", MARK = "DRUID", THORNS = "DRUID", AI = "MAGE", HORN = "DEATHKNIGHT" }
 local THORNS_MAX = 10 -- Thorns is only cast in groups this small
 
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -178,44 +164,14 @@ end
 ---------------------------------------------------------------------------
 -- Bar keys
 ---------------------------------------------------------------------------
--- blessings and shouts aimed at my class: Rally's assignments when Rally is
--- loaded, otherwise the auto-assign priority per paladin
-local function AssignedKeys(paladins, casters, shown)
-	local assigns = Rally and Rally.Assigns and Rally.Assigns()
-	if assigns and Rally.ASSIGN then
-		for _, name in ipairs(casters) do
-			local row = assigns[name]
-			local key = row and row[MY_CLASS]
-			if key and Rally.ASSIGN[key] then
-				for _, bkey in ipairs(Rally.ASSIGN[key].buffs) do shown[bkey] = true end
-			end
-		end
-		return
-	end
-	local priority = PALADIN_PRIORITY[MY_CLASS] or {}
-	for i = 1, #paladins do
-		if priority[i] then shown[priority[i]] = true end
-	end
-end
-
--- buff keys worth showing: the casting class is in the group, and for the
--- blessings and shouts that class has assigned them to my class
+-- buff keys worth showing: the class that casts it is in the group
 local function BarKeys()
-	local present, shown = {}, {}
+	local present = {}
 	local units = Units()
-	local paladins, casters = {}, {} -- paladins (sorted by name), and everyone Rally assigns: paladins and warriors
 	for _, u in ipairs(units) do
-		local name = UnitName(u)
 		local _, class = UnitClass(u)
-		if class then
-			present[class] = true
-			if class == "PALADIN" then paladins[#paladins + 1] = name end
-			if class == "PALADIN" or class == "WARRIOR" then casters[#casters + 1] = name end
-		end
+		if class then present[class] = true end
 	end
-	table.sort(paladins)
-	AssignedKeys(paladins, casters, shown)
-	if present.WARRIOR and not (shown.BSHOUT or shown.CSHOUT) then shown.BSHOUT, shown.CSHOUT = true, true end
 	-- consumables lead: food, then a flask or else two elixirs, then the pet's food
 	local keys = { "FOOD" }
 	if ConsumableInfo("FLASK") then
@@ -229,9 +185,9 @@ local function BarKeys()
 	if (MY_CLASS == "HUNTER" or MY_CLASS == "WARLOCK") and UnitExists("pet") then keys[#keys + 1] = "PETFOOD" end
 	for _, key in ipairs(BAR_ORDER) do
 		local caster = BAR_CASTER[key]
-		-- a buff I actually have is always shown, whatever the assignments say
+		-- a buff I actually have is always shown
 		local skip = key == "THORNS" and #units > THORNS_MAX
-		if (caster and present[caster] or shown[key] or AuraLeft(BUFFS[key])) and not skip then keys[#keys + 1] = key end
+		if (present[caster] or AuraLeft(BUFFS[key])) and not skip then keys[#keys + 1] = key end
 	end
 	return keys
 end
@@ -480,15 +436,7 @@ end)
 
 driver:RegisterEvent("PLAYER_LOGIN")
 driver:SetScript("OnEvent", function()
-	if not KingsNThingsDB then
-		KingsNThingsDB = {}
-		-- first run: take over the bar settings from Rally, which used to own the bar
-		local r = RallyDB
-		if r then
-			KingsNThingsDB.pos, KingsNThingsDB.horiz, KingsNThingsDB.flip = r.barPos, r.barHoriz, r.barFlip
-			KingsNThingsDB.icon, KingsNThingsDB.text, KingsNThingsDB.off = r.barIcon, r.barText, r.barOff
-		end
-	end
+	KingsNThingsDB = KingsNThingsDB or {}
 	db = KingsNThingsDB
 	BuildBar()
 	UpdateBar()

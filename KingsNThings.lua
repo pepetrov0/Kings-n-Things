@@ -24,29 +24,27 @@ local function LogLoad(hint) Log("v" .. ADDON_VERSION .. " loaded." .. (hint and
 ---------------------------------------------------------------------------
 -- Data
 ---------------------------------------------------------------------------
+-- spell ids as listed by Sentinel's spelldb. Auras are matched by the ids' names,
+-- so one id covers every rank; the first one also gives the icon and tooltip
 local BUFFS = {
-	KINGS  = { label = "Kings",  spell = "Greater Blessing of Kings",     auras = { "Blessing of Kings", "Greater Blessing of Kings" } },
-	MIGHT  = { label = "Might",  spell = "Greater Blessing of Might",     auras = { "Blessing of Might", "Greater Blessing of Might" } },
-	WISDOM = { label = "Wisdom", spell = "Greater Blessing of Wisdom",    auras = { "Blessing of Wisdom", "Greater Blessing of Wisdom" } },
-	SANC   = { label = "Sanct",  spell = "Greater Blessing of Sanctuary", auras = { "Blessing of Sanctuary", "Greater Blessing of Sanctuary" } },
-	FORT   = { label = "Fort",   spell = "Prayer of Fortitude",           auras = { "Power Word: Fortitude", "Prayer of Fortitude" } },
-	SPIRIT = { label = "Spirit", spell = "Prayer of Spirit",              auras = { "Divine Spirit", "Prayer of Spirit" } },
-	SHADOW = { label = "ShadP",  spell = "Prayer of Shadow Protection",   auras = { "Shadow Protection", "Prayer of Shadow Protection" } },
-	MARK   = { label = "Wild",   spell = "Gift of the Wild",              auras = { "Mark of the Wild", "Gift of the Wild" } },
-	THORNS = { label = "Thorns", spell = "Thorns",                        auras = { "Thorns" } },
-	AI     = { label = "Int",    spell = "Arcane Brilliance",             auras = { "Arcane Intellect", "Arcane Brilliance" } },
-	BSHOUT = { label = "BShout", spell = "Battle Shout",                  auras = { "Battle Shout" } },
-	CSHOUT = { label = "CShout", spell = "Commanding Shout",              auras = { "Commanding Shout" } },
-	HORN   = { label = "Horn",   spell = "Horn of Winter",                auras = { "Horn of Winter" } },
+	KINGS  = { label = "Kings",  ids = { 25898, 20217, 72586 } }, -- Greater, single, Forgotten Kings (drums)
+	MIGHT  = { label = "Might",  ids = { 25782, 19740 } },
+	WISDOM = { label = "Wisdom", ids = { 25894, 19742 } },
+	SANC   = { label = "Sanct",  ids = { 25899, 20911 } },
+	FORT   = { label = "Fort",   ids = { 21562, 1243 } },
+	SPIRIT = { label = "Spirit", ids = { 27681, 14752 } },
+	SHADOW = { label = "ShadP",  ids = { 27683, 976 } },
+	MARK   = { label = "Wild",   ids = { 21849, 1126 } },
+	THORNS = { label = "Thorns", ids = { 467 } },
+	AI     = { label = "Int",    ids = { 23028, 1459 } },
+	BSHOUT = { label = "BShout", ids = { 6673 } },
+	CSHOUT = { label = "CShout", ids = { 469 } },
+	HORN   = { label = "Horn",   ids = { 57330 } },
 }
-
--- spell ids, used for icons and tooltips (works even if the spell isn't known)
-local SPELL_IDS = {
-	KINGS = 25898, MIGHT = 25782, WISDOM = 25894, SANC = 25899,
-	FORT = 21562, SPIRIT = 27681, SHADOW = 27683,
-	MARK = 21849, THORNS = 467, AI = 23028,
-	BSHOUT = 6673, CSHOUT = 469, HORN = 57330,
-}
+for _, buff in pairs(BUFFS) do
+	buff.auras = {}
+	for _, id in ipairs(buff.ids) do buff.auras[GetSpellInfo(id)] = true end
+end
 
 local BAR_ORDER = { "KINGS", "MIGHT", "WISDOM", "SANC", "FORT", "SPIRIT", "SHADOW", "MARK", "THORNS", "AI", "BSHOUT", "CSHOUT", "HORN" }
 local BAR_CASTER = {
@@ -63,22 +61,25 @@ local TEXT_SIZES = { 10, 12, 14, 16, 20, 24 }
 
 -- consumables on the bar: matched by aura name, the icon is the one of the
 -- aura found (a flask or elixir shows whichever one you drank)
--- WotLK elixir auras mostly drop the "Elixir of" part ("Mighty Thoughts"), so
--- they are matched by name, with "Elixir" in the name as a catch-all
-local ELIXIR_AURAS = {}
-for _, name in ipairs({ "Mighty Thoughts", "Mighty Defense", "Mighty Fortitude", "Mighty Agility", "Mighty Strength",
-	"Lightning Speed", "Accuracy", "Armor Piercing", "Deadly Strikes", "Expertise", "Spellpower", "Demonslaying",
-	"Spirit of the Guru", "Guru's Elixir", "Wrath Elixir" }) do ELIXIR_AURAS[name] = true end
+-- WotLK elixir auras mostly drop the "Elixir of" part, so those are matched by
+-- spell id, with "Elixir" in the name as a catch-all
+local ELIXIR_IDS = {
+	[60347] = true, [60343] = true, [28497] = true, [53748] = true, -- Mighty Thoughts, Defense, Agility, Strength
+	[60346] = true, [60340] = true, [60345] = true, -- Lightning Speed, Accuracy, Armor Piercing
+	[60341] = true, [60344] = true, -- Deadly Strikes, Expertise
+}
+local WELL_FED = GetSpellInfo(19705)
 local function IsFlask(name) return name:find("Flask") end
-local function IsElixir(name) return ELIXIR_AURAS[name] or (name:find("Elixir") and not name:find("Flask")) end
+local function IsElixir(name, id) return ELIXIR_IDS[id] or (name:find("Elixir") and not name:find("Flask")) end
+local function IsWellFed(name) return name == WELL_FED end
 -- nth: the nth matching aura (two elixirs can be active, one slot each)
 local CONSUMABLES = {
-	FOOD    = { unit = "player", match = function(n) return n == "Well Fed" end, icon = "Interface\\Icons\\Spell_Misc_Food" },
+	FOOD    = { unit = "player", match = IsWellFed, icon = "Interface\\Icons\\Spell_Misc_Food" },
 	FLASK   = { unit = "player", match = IsFlask, spell = 53760 }, -- Flask of Endless Rage, for the empty icon
 	ELIXIR1 = { unit = "player", match = IsElixir, nth = 1, spell = 53748 }, -- Mighty Strength, for the empty icon
 	ELIXIR2 = { unit = "player", match = IsElixir, nth = 2, spell = 53747 }, -- Elixir of Spirit
 	ELIXIR3 = { unit = "player", match = IsElixir, nth = 3, spell = 53747 },
-	PETFOOD = { unit = "pet", match = function(n) return n == "Well Fed" end, spell = 6991 }, -- read from the pet; Feed Pet icon for the empty slot
+	PETFOOD = { unit = "pet", match = IsWellFed, spell = 6991 }, -- read from the pet; Feed Pet icon for the empty slot
 }
 
 local CONSUMABLE_LABELS = { FOOD = "Well Fed", FLASK = "Flask", ELIXIR1 = "Elixir", ELIXIR2 = "Elixir", ELIXIR3 = "Elixir", PETFOOD = "Pet's Well Fed" }
@@ -98,7 +99,7 @@ end
 local function BuffIcon(key)
 	local buff = BUFFS[key]
 	if not buff.icon then
-		buff.icon = select(3, GetSpellInfo(buff.spell)) or select(3, GetSpellInfo(SPELL_IDS[key]))
+		buff.icon = select(3, GetSpellInfo(buff.ids[1]))
 	end
 	return buff.icon or FALLBACK_ICON
 end
@@ -129,13 +130,11 @@ local function AuraLeft(buff)
 	for i = 1, 40 do
 		local name, _, _, _, _, duration, expires = UnitBuff("player", i)
 		if not name then return nil end
-		for _, a in ipairs(buff.auras) do
-			if a == name then
-				if expires and expires > 0 and duration and duration > 0 then
-					return math.max(expires - GetTime(), 0), i, expires - duration, duration
-				end
-				return 0, i
+		if buff.auras[name] then
+			if expires and expires > 0 and duration and duration > 0 then
+				return math.max(expires - GetTime(), 0), i, expires - duration, duration
 			end
+			return 0, i
 		end
 	end
 end
@@ -146,9 +145,9 @@ local function ConsumableInfo(key)
 	local c = CONSUMABLES[key]
 	local found = 0
 	for i = 1, 40 do
-		local name, _, tex, _, _, duration, expires = UnitBuff(c.unit, i)
+		local name, _, tex, _, _, duration, expires, _, _, _, id = UnitBuff(c.unit, i)
 		if not name then break end
-		if c.match(name) then
+		if c.match(name, id) then
 			found = found + 1
 			if found == (c.nth or 1) then
 				if expires and expires > 0 and duration and duration > 0 then
@@ -386,7 +385,7 @@ function UpdateBar()
 		else
 			left, index, start, duration = AuraLeft(BUFFS[key])
 			icon = BuffIcon(key)
-			f.unit, f.spellId, f.label = "player", SPELL_IDS[key], BUFFS[key].label
+			f.unit, f.spellId, f.label = "player", BUFFS[key].ids[1], BUFFS[key].label
 		end
 		f.auraIndex = left and index or nil
 		if f.layout ~= layout or f.slot ~= i then

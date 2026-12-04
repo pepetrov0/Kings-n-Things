@@ -82,6 +82,8 @@ local CONSUMABLES = {
 	PETFOOD = { unit = "pet", match = IsWellFed, spell = 6991 }, -- read from the pet; Feed Pet icon for the empty slot
 }
 
+local EXTRA_ELIXIRS = { "ELIXIR2", "ELIXIR3" } -- shown only while active
+
 local CONSUMABLE_LABELS = { FOOD = "Well Fed", FLASK = "Flask", ELIXIR1 = "Elixir", ELIXIR2 = "Elixir", ELIXIR3 = "Elixir", PETFOOD = "Pet's Well Fed" }
 
 ---------------------------------------------------------------------------
@@ -104,21 +106,11 @@ local function BuffIcon(key)
 	return buff.icon or FALLBACK_ICON
 end
 
+-- format and value for SetFormattedText, so the ticking timers build no Lua strings
 local function FormatLeft(t)
-	if t >= 3600 then return math.floor(t / 3600 + 0.5) .. "h" end
-	if t >= 60 then return math.floor(t / 60 + 0.5) .. "m" end
-	return math.floor(t) .. "s"
-end
-
-local function Units()
-	local t, n = {}, GetNumRaidMembers()
-	if n > 0 then
-		for i = 1, n do t[#t + 1] = "raid" .. i end
-	else
-		t[1] = "player"
-		for i = 1, GetNumPartyMembers() do t[#t + 1] = "party" .. i end
-	end
-	return t
+	if t >= 3600 then return "%dh", math.floor(t / 3600 + 0.5) end
+	if t >= 60 then return "%dm", math.floor(t / 60 + 0.5) end
+	return "%ds", math.floor(t)
 end
 
 local function IconSize() return db.icon or 28 end
@@ -163,29 +155,51 @@ end
 ---------------------------------------------------------------------------
 -- Bar keys
 ---------------------------------------------------------------------------
--- buff keys worth showing: the class that casts it is in the group
-local function BarKeys()
-	local present = {}
-	local units = Units()
-	for _, u in ipairs(units) do
-		local _, class = UnitClass(u)
-		if class then present[class] = true end
+-- unit ids, and the tables BarKeys refills on every tick instead of allocating
+local RAID_UNITS, PARTY_UNITS = {}, {}
+for i = 1, MAX_RAID_MEMBERS do RAID_UNITS[i] = "raid" .. i end
+for i = 1, MAX_PARTY_MEMBERS do PARTY_UNITS[i] = "party" .. i end
+local present, keys = {}, {}
+
+local function AddClass(unit)
+	local _, class = UnitClass(unit)
+	if class then present[class] = true end
+end
+
+-- fills present with the classes in the group and returns the group's size
+local function ScanGroup()
+	wipe(present)
+	local n = GetNumRaidMembers()
+	if n > 0 then
+		for i = 1, n do AddClass(RAID_UNITS[i]) end
+		return n
 	end
+	AddClass("player")
+	n = GetNumPartyMembers()
+	for i = 1, n do AddClass(PARTY_UNITS[i]) end
+	return n + 1
+end
+
+-- buff keys worth showing: the class that casts it is in the group.
+-- The returned table is reused by the next call
+local function BarKeys()
+	local size = ScanGroup()
 	-- consumables lead: food, then a flask or else two elixirs, then the pet's food
-	local keys = { "FOOD" }
+	wipe(keys)
+	keys[1] = "FOOD"
 	if ConsumableInfo("FLASK") then
 		keys[#keys + 1] = "FLASK"
 	else -- one icon per active elixir, a single gray one when there is none
 		keys[#keys + 1] = "ELIXIR1"
-		for n = 2, 3 do
-			if ConsumableInfo("ELIXIR" .. n) then keys[#keys + 1] = "ELIXIR" .. n end
+		for _, key in ipairs(EXTRA_ELIXIRS) do
+			if ConsumableInfo(key) then keys[#keys + 1] = key end
 		end
 	end
 	if (MY_CLASS == "HUNTER" or MY_CLASS == "WARLOCK") and UnitExists("pet") then keys[#keys + 1] = "PETFOOD" end
 	for _, key in ipairs(BAR_ORDER) do
 		local caster = BAR_CASTER[key]
 		-- a buff I actually have is always shown
-		local skip = key == "THORNS" and #units > THORNS_MAX
+		local skip = key == "THORNS" and size > THORNS_MAX
 		if (present[caster] or AuraLeft(BUFFS[key])) and not skip then keys[#keys + 1] = key end
 	end
 	return keys
@@ -195,7 +209,13 @@ end
 -- Bar
 ---------------------------------------------------------------------------
 local bar, barIcons = nil, {}
-local UpdateBar -- BarMenu calls it before its definition
+local UpdateBar -- Relayout calls it before its definition
+
+-- after an option change: every icon is placed again on the next update
+local function Relayout()
+	for _, f in ipairs(barIcons) do f.placed = nil end
+	UpdateBar()
+end
 
 local SNAP = 12 -- pixels from the screen centre line where the bar snaps to it
 local guideV, guideH
@@ -228,7 +248,7 @@ local function SizeMenu(label, sizes, field, default)
 	local list = {}
 	for _, size in ipairs(sizes) do
 		list[#list + 1] = { text = tostring(size), checked = (db[field] or default) == size,
-			func = function() db[field] = size; CloseDropDownMenus(); UpdateBar() end }
+			func = function() db[field] = size; CloseDropDownMenus(); Relayout() end }
 	end
 	return { text = label, hasArrow = true, notCheckable = true, menuList = list }
 end
@@ -237,9 +257,9 @@ local function BarMenu()
 	return {
 		{ text = "Kings-n-Things", isTitle = true, notCheckable = true },
 		{ text = "Horizontal", checked = db.horiz, keepShownOnClick = true,
-			func = function() db.horiz = not db.horiz; UpdateBar() end },
+			func = function() db.horiz = not db.horiz; Relayout() end },
 		{ text = "Text on the other side", checked = db.flip, keepShownOnClick = true,
-			func = function() db.flip = not db.flip; UpdateBar() end },
+			func = function() db.flip = not db.flip; Relayout() end },
 		SizeMenu("Icon size", ICON_SIZES, "icon", 28),
 		SizeMenu("Text size", TEXT_SIZES, "text", 14),
 	}
@@ -373,9 +393,6 @@ function UpdateBar()
 	if not bar then return end
 	if db.off then bar:Hide() return end
 	local keys = BarKeys()
-	-- size, font and anchors only change with the options or the icon's slot,
-	-- so they are applied when that signature differs, not on every tick
-	local layout = table.concat({ IconSize(), TextSize(), tostring(db.horiz), tostring(db.flip) }, ":")
 	for i, key in ipairs(keys) do
 		local f = GetBarIcon(i)
 		local left, icon, index, start, duration
@@ -388,9 +405,10 @@ function UpdateBar()
 			f.unit, f.spellId, f.label = "player", BUFFS[key].ids[1], BUFFS[key].label
 		end
 		f.auraIndex = left and index or nil
-		if f.layout ~= layout or f.slot ~= i then
+		-- size, font and anchors only change with the options, not on every tick
+		if not f.placed then
 			PlaceBarIcon(f, i)
-			f.layout, f.slot = layout, i
+			f.placed = true
 		end
 		f.tex:SetTexture(icon)
 		f.tex:SetDesaturated(not left)
@@ -408,7 +426,7 @@ function UpdateBar()
 			CooldownFrame_SetTimer(f.cd, 0, 0, 0) -- clears the sweep
 		end
 		if left and left > 0 then
-			f.time:SetText(FormatLeft(left))
+			f.time:SetFormattedText(FormatLeft(left))
 			if left < 60 then f.time:SetTextColor(1, 0.15, 0.15) else f.time:SetTextColor(1, 1, 1) end
 		else
 			f.time:SetText("")

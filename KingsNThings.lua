@@ -1,9 +1,10 @@
 --[[ Kings-n-Things - buff bar for raid buffs and consumables (WotLK 3.3.5)
-     A column of icons for the buffs you should have: grayed out while you
+     A bar of icons for the buffs you should have: grayed out while you
      lack one, in colour with a cooldown sweep and the time left while you
      have it. A buff is shown when the class that casts it is in the
-     group: all four blessings with a paladin, both shouts with a warrior.
-     /knt on|off   show or hide the bar
+     group: all four blessings with a paladin, both shouts with a warrior;
+     or all of them, if you choose so.
+     /knt          information and help
      Shift-drag to move (snaps to the screen centre lines), right-click for
      options.
 
@@ -54,10 +55,11 @@ local BAR_CASTER = {
 local THORNS_MAX = 10 -- Thorns is only cast in groups this small
 
 local FALLBACK_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
-local ICON_CROP = { 0.07, 0.93, 0.07, 0.93 }
-local BAR_GAP = 2
+local ICON_CROP = { 0.07, 0.93, 0.07, 0.93 } -- for the ElvUI look
+local ICON_GAPS = { 0, 2, 4, 6, 8, 12, 16 }
 local ICON_SIZES = { 20, 24, 28, 32, 40, 48 }
 local TEXT_SIZES = { 10, 12, 14, 16, 20, 24 }
+local GRID_COLS = { 2, 3, 4, 5, 6, 8, 9 } -- the rows follow from the number of icons
 
 -- consumables on the bar: matched by aura name, the icon is the one of the
 -- aura found (a flask or elixir shows whichever one you drank)
@@ -115,6 +117,9 @@ end
 
 local function IconSize() return db.icon or 28 end
 local function TextSize() return db.text or 14 end
+local function Gap() return db.gap or 2 end
+local function GridCols() return db.cols or 4 end
+local function RowGap() return Gap() + TextSize() + 4 end -- grid rows leave room for the timer
 
 -- time left on my aura: nil when absent, 0 when it has no timer; with the
 -- aura index and, for the sweeper, its start and duration
@@ -200,7 +205,7 @@ local function BarKeys()
 		local caster = BAR_CASTER[key]
 		-- a buff I actually have is always shown
 		local skip = key == "THORNS" and size > THORNS_MAX
-		if (present[caster] or AuraLeft(BUFFS[key])) and not skip then keys[#keys + 1] = key end
+		if db.all or ((present[caster] or AuraLeft(BUFFS[key])) and not skip) then keys[#keys + 1] = key end
 	end
 	return keys
 end
@@ -253,42 +258,52 @@ local function SizeMenu(label, sizes, field, default)
 	return { text = label, hasArrow = true, notCheckable = true, menuList = list }
 end
 
+local function LayoutMenu()
+	local list = {}
+	local function Add(text, horiz, grid)
+		list[#list + 1] = { text = text, checked = db.horiz == horiz and db.grid == grid,
+			func = function() db.horiz, db.grid = horiz, grid; CloseDropDownMenus(); Relayout() end }
+	end
+	-- nil rather than false, so the checks match saved settings
+	Add("Vertical", nil, nil)
+	Add("Horizontal", true, nil)
+	Add("Grid", nil, true)
+	return { text = "Layout", hasArrow = true, notCheckable = true, menuList = list }
+end
+
 local function BarMenu()
 	return {
 		{ text = "Kings-n-Things", isTitle = true, notCheckable = true },
-		{ text = "Horizontal", checked = db.horiz, keepShownOnClick = true,
-			func = function() db.horiz = not db.horiz; Relayout() end },
+		LayoutMenu(),
+		SizeMenu("Grid columns", GRID_COLS, "cols", 4),
+		{ text = "Always show all buffs", checked = db.all, keepShownOnClick = true,
+			func = function() db.all = not db.all; Relayout() end },
 		{ text = "Text on the other side", checked = db.flip, keepShownOnClick = true,
 			func = function() db.flip = not db.flip; Relayout() end },
 		SizeMenu("Icon size", ICON_SIZES, "icon", 28),
+		SizeMenu("Icon spacing", ICON_GAPS, "gap", 2),
 		SizeMenu("Text size", TEXT_SIZES, "text", 14),
 	}
 end
 
--- ElvUI restyles the background when present; never breaks the addon
-local function Skin(frame)
-	if ElvUI and frame.SetTemplate then pcall(frame.SetTemplate, frame, "Transparent") end
+-- icons look like the UI's own auras: Blizzard's untouched, or with ElvUI
+-- cropped inside its thin border; never breaks the addon
+local function Skin(f)
+	if not (ElvUI and f.SetTemplate and pcall(f.SetTemplate, f, "Default")) then return end
+	f.tex:SetTexCoord(unpack(ICON_CROP))
+	for _, region in ipairs({ f.tex, f.cd }) do
+		region:ClearAllPoints()
+		region:SetPoint("TOPLEFT", 1, -1)
+		region:SetPoint("BOTTOMRIGHT", -1, 1)
+	end
 end
 
 local function BuildBar()
 	bar = CreateFrame("Frame", "KingsNThingsBar", UIParent)
 	Size(bar, IconSize(), IconSize())
 	bar:SetPoint("CENTER", UIParent, "CENTER", 450, 0)
-	local bg = CreateFrame("Frame", nil, bar)
-	bg:SetFrameLevel(bar:GetFrameLevel())
-	bg:SetPoint("TOPLEFT", -3, 3)
-	bg:SetPoint("BOTTOMRIGHT", 3, -3)
-	bg:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 12,
-		insets = { left = 3, right = 3, top = 3, bottom = 3 },
-	})
-	bg:SetBackdropColor(0, 0, 0, 0.8)
-	Skin(bg)
 	bar:SetMovable(true)
-	bar:EnableMouse(true)
-	bar:RegisterForDrag("LeftButton")
+	-- the icons call these: the bar has no background, so it takes no mouse itself
 	bar:SetScript("OnDragStart", function(self)
 		if not IsShiftKeyDown() then return end
 		BarGuides()
@@ -316,19 +331,18 @@ local function BuildBar()
 			EasyMenu(BarMenu(), KingsNThingsMenu, "cursor", 0, 0, "MENU")
 		end
 	end)
-	bar:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText("Kings-n-Things")
-		GameTooltip:AddLine("Right-click: options", 1, 1, 1)
-		GameTooltip:AddLine("Shift-drag: move", 1, 1, 1)
-		GameTooltip:Show()
-	end)
-	bar:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	if db.pos then
 		bar:ClearAllPoints()
 		bar:SetPoint(db.pos[1], UIParent, db.pos[2], db.pos[3], db.pos[4])
 	end
 	bar:Hide()
+end
+
+-- dead centre of the screen
+local function ResetPosition()
+	db.pos = { "CENTER", "CENTER", 0, 0 }
+	bar:ClearAllPoints()
+	bar:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 end
 
 local function GetBarIcon(i)
@@ -337,7 +351,6 @@ local function GetBarIcon(i)
 	Size(f, IconSize(), IconSize())
 	f.tex = f:CreateTexture(nil, "ARTWORK")
 	f.tex:SetAllPoints()
-	f.tex:SetTexCoord(unpack(ICON_CROP))
 	-- Blizzard's cooldown swipe, over the icon while the aura ticks down;
 	-- reversed so a fresh buff is bright and darkens as it runs out, and
 	-- opted out of OmniCC / ElvUI cooldown text (the bar has its own timer)
@@ -345,6 +358,7 @@ local function GetBarIcon(i)
 	f.cd:SetAllPoints()
 	f.cd:SetReverse(true)
 	f.cd.noCooldownCount, f.cd.noOCC = true, true
+	Skin(f)
 	-- on the icon, not the swipe: the swipe hides itself when it is cleared
 	-- or runs out, and would take the text with it
 	f.time = f:CreateFontString(nil, "OVERLAY")
@@ -374,14 +388,19 @@ end
 -- place icon i and its timer for the chosen direction and text side
 local function PlaceBarIcon(f, i)
 	local horiz, flip = db.horiz, db.flip
-	local step = (i - 1) * (IconSize() + BAR_GAP)
+	local step = (i - 1) * (IconSize() + Gap())
 	Size(f, IconSize(), IconSize())
 	-- Blizzard's default combat text font (the CombatTextFont object), at our size
 	f.time:SetFont((CombatTextFont and CombatTextFont:GetFont()) or DAMAGE_TEXT_FONT or STANDARD_TEXT_FONT, TextSize(), "OUTLINE")
 	f:ClearAllPoints()
 	f.time:ClearAllPoints()
-	if horiz then
-		f:SetPoint("LEFT", bar, "LEFT", step, 0)
+	if horiz or db.grid then
+		if db.grid then
+			local col, row = (i - 1) % GridCols(), math.floor((i - 1) / GridCols())
+			f:SetPoint("TOPLEFT", bar, "TOPLEFT", col * (IconSize() + Gap()), -row * (IconSize() + RowGap()))
+		else
+			f:SetPoint("LEFT", bar, "LEFT", step, 0)
+		end
 		if flip then f.time:SetPoint("TOP", f, "BOTTOM", 0, -3) else f.time:SetPoint("BOTTOM", f, "TOP", 0, 3) end
 	else
 		f:SetPoint("TOP", bar, "TOP", 0, -step)
@@ -435,8 +454,11 @@ function UpdateBar()
 	end
 	for i = #keys + 1, #barIcons do barIcons[i]:Hide() end
 	local icon = IconSize()
-	local length = math.max(#keys, 1) * (icon + BAR_GAP) - BAR_GAP
-	if db.horiz then Size(bar, length, icon) else Size(bar, icon, length) end
+	local length = math.max(#keys, 1) * (icon + Gap()) - Gap()
+	if db.grid then
+		local cols, rows = math.max(math.min(#keys, GridCols()), 1), math.max(math.ceil(#keys / GridCols()), 1)
+		Size(bar, cols * (icon + Gap()) - Gap(), rows * (icon + RowGap()) - RowGap())
+	elseif db.horiz then Size(bar, length, icon) else Size(bar, icon, length) end
 	SetShown(bar, #keys > 0)
 end
 
@@ -457,7 +479,7 @@ driver:SetScript("OnEvent", function()
 	db = KingsNThingsDB
 	BuildBar()
 	UpdateBar()
-	LogLoad("/knt to toggle the bar.")
+	LogLoad("/knt for help.")
 end)
 
 ---------------------------------------------------------------------------
@@ -467,11 +489,18 @@ SLASH_KINGSNTHINGS1 = "/knt"
 SLASH_KINGSNTHINGS2 = "/kingsnthings"
 SlashCmdList["KINGSNTHINGS"] = function(msg)
 	msg = strlower(strtrim(msg or ""))
-	if msg == "on" or msg == "off" then
-		db.off = msg == "off" or nil
+	if msg == "on" or msg == "off" or msg == "toggle" then
+		if msg == "toggle" then db.off = not db.off or nil else db.off = msg == "off" or nil end
+		UpdateBar()
+		Log("buff bar " .. (db.off and "off" or "on"))
+	elseif msg == "reset" then
+		ResetPosition()
+		Log("bar moved to the screen centre")
 	else
-		db.off = not db.off or nil
+		Log("v" .. ADDON_VERSION .. " - buff bar for raid buffs and consumables. The bar is " .. (db.off and "off." or "on."))
+		Log("/knt on|off - show or hide the bar")
+		Log("/knt toggle - switch between the two")
+		Log("/knt reset - move the bar to the screen centre")
+		Log("Shift-drag the bar to move it, right-click it for layout, text side and sizes.")
 	end
-	UpdateBar()
-	Log("buff bar " .. (db.off and "off" or "on"))
 end

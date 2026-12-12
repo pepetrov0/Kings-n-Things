@@ -61,6 +61,18 @@ local ICON_SIZES = { 20, 24, 28, 32, 40, 48 }
 local TEXT_SIZES = { 10, 12, 14, 16, 20, 24 }
 local GRID_COLS = { 2, 3, 4, 5, 6, 8, 9 } -- the rows follow from the number of icons
 
+-- where the timer goes; anchor: its point, the icon's point, x, y
+local TEXT_POSITIONS = {
+	{ key = "INSIDE", label = "Inside",       anchor = { "CENTER", "CENTER", 0, 0 } },
+	{ key = "TOP",    label = "On top",       anchor = { "BOTTOM", "TOP", 0, 3 } },
+	{ key = "BOTTOM", label = "On bottom",    anchor = { "TOP", "BOTTOM", 0, -3 } },
+	{ key = "LEFT",   label = "On the left",  anchor = { "RIGHT", "LEFT", -6, 0 } },
+	{ key = "RIGHT",  label = "On the right", anchor = { "LEFT", "RIGHT", 6, 0 } },
+	{ key = "NONE",   label = "Hidden" },
+}
+-- the same side in the other direction, for a choice the layout has no room for
+local TEXT_SWAP = { TOP = "LEFT", LEFT = "TOP", BOTTOM = "RIGHT", RIGHT = "BOTTOM" }
+
 -- consumables on the bar: matched by aura name, the icon is the one of the
 -- aura found (a flask or elixir shows whichever one you drank)
 -- WotLK elixir auras mostly drop the "Elixir of" part, so those are matched by
@@ -81,7 +93,7 @@ local CONSUMABLES = {
 	ELIXIR1 = { unit = "player", match = IsElixir, nth = 1, spell = 53748 }, -- Mighty Strength, for the empty icon
 	ELIXIR2 = { unit = "player", match = IsElixir, nth = 2, spell = 53747 }, -- Elixir of Spirit
 	ELIXIR3 = { unit = "player", match = IsElixir, nth = 3, spell = 53747 },
-	PETFOOD = { unit = "pet", match = IsWellFed, spell = 6991 }, -- read from the pet; Feed Pet icon for the empty slot
+	PETFOOD = { unit = "pet", match = IsWellFed, spell = 6991, ownIcon = true }, -- read from the pet; always the Feed Pet icon
 }
 
 local EXTRA_ELIXIRS = { "ELIXIR2", "ELIXIR3" } -- shown only while active
@@ -119,7 +131,24 @@ local function IconSize() return db.icon or 28 end
 local function TextSize() return db.text or 14 end
 local function Gap() return db.gap or 2 end
 local function GridCols() return db.cols or 4 end
-local function RowGap() return Gap() + TextSize() + 4 end -- grid rows leave room for the timer
+
+-- rows and horizontal bars have room above and below the icons, a column beside them
+local function TextFits(pos)
+	if pos == "INSIDE" or pos == "NONE" then return true end
+	local row = (db.horiz or db.grid) and true or false
+	return (pos == "TOP" or pos == "BOTTOM") == row
+end
+
+local function TextPos()
+	local pos = db.textPos or (db.flip and "BOTTOM" or "TOP") -- flip: the setting up to 1.2.0
+	return TextFits(pos) and pos or TEXT_SWAP[pos]
+end
+
+-- grid rows leave room for the timer, unless it is inside the icon or hidden
+local function RowGap()
+	local pos = TextPos()
+	return (pos == "INSIDE" or pos == "NONE") and Gap() or Gap() + TextSize() + 4
+end
 
 -- time left on my aura: nil when absent, 0 when it has no timer; with the
 -- aura index and, for the sweeper, its start and duration
@@ -147,6 +176,7 @@ local function ConsumableInfo(key)
 		if c.match(name, id) then
 			found = found + 1
 			if found == (c.nth or 1) then
+				if c.ownIcon then tex = select(3, GetSpellInfo(c.spell)) end
 				if expires and expires > 0 and duration and duration > 0 then
 					return math.max(expires - GetTime(), 0), tex, i, expires - duration, duration
 				end
@@ -271,17 +301,32 @@ local function LayoutMenu()
 	return { text = "Layout", hasArrow = true, notCheckable = true, menuList = list }
 end
 
+local function TextMenu()
+	local list = {}
+	for _, pos in ipairs(TEXT_POSITIONS) do
+		list[#list + 1] = { text = pos.label, checked = TextPos() == pos.key, disabled = not TextFits(pos.key),
+			func = function() db.textPos = pos.key; CloseDropDownMenus(); Relayout() end }
+	end
+	return { text = "Text", hasArrow = true, notCheckable = true, menuList = list }
+end
+
+local SPACER = { text = "", disabled = true, notCheckable = true }
+
 local function BarMenu()
+	local cols = SizeMenu("Grid columns", GRID_COLS, "cols", 4)
+	-- no arrow either, so the submenu can't be opened while greyed out
+	cols.disabled, cols.hasArrow = not db.grid, db.grid
 	return {
 		{ text = "Kings-n-Things", isTitle = true, notCheckable = true },
-		LayoutMenu(),
-		SizeMenu("Grid columns", GRID_COLS, "cols", 4),
 		{ text = "Always show all buffs", checked = db.all, keepShownOnClick = true,
 			func = function() db.all = not db.all; Relayout() end },
-		{ text = "Text on the other side", checked = db.flip, keepShownOnClick = true,
-			func = function() db.flip = not db.flip; Relayout() end },
+		LayoutMenu(),
+		cols,
+		SPACER,
 		SizeMenu("Icon size", ICON_SIZES, "icon", 28),
 		SizeMenu("Icon spacing", ICON_GAPS, "gap", 2),
+		SPACER,
+		TextMenu(),
 		SizeMenu("Text size", TEXT_SIZES, "text", 14),
 	}
 end
@@ -360,8 +405,12 @@ local function GetBarIcon(i)
 	f.cd.noCooldownCount, f.cd.noOCC = true, true
 	Skin(f)
 	-- on the icon, not the swipe: the swipe hides itself when it is cleared
-	-- or runs out, and would take the text with it
-	f.time = f:CreateFontString(nil, "OVERLAY")
+	-- or runs out, and would take the text with it; on a frame above the
+	-- swipe, so inside text isn't darkened by it
+	local overlay = CreateFrame("Frame", nil, f)
+	overlay:SetAllPoints()
+	overlay:SetFrameLevel(f.cd:GetFrameLevel() + 1)
+	f.time = overlay:CreateFontString(nil, "OVERLAY")
 	-- the icon shows the buff tooltip; drags and the options menu still reach the bar
 	f:EnableMouse(true)
 	f:RegisterForDrag("LeftButton")
@@ -385,9 +434,9 @@ local function GetBarIcon(i)
 	return f
 end
 
--- place icon i and its timer for the chosen direction and text side
+-- place icon i and its timer for the chosen direction and text position
 local function PlaceBarIcon(f, i)
-	local horiz, flip = db.horiz, db.flip
+	local horiz = db.horiz
 	local step = (i - 1) * (IconSize() + Gap())
 	Size(f, IconSize(), IconSize())
 	-- Blizzard's default combat text font (the CombatTextFont object), at our size
@@ -401,10 +450,16 @@ local function PlaceBarIcon(f, i)
 		else
 			f:SetPoint("LEFT", bar, "LEFT", step, 0)
 		end
-		if flip then f.time:SetPoint("TOP", f, "BOTTOM", 0, -3) else f.time:SetPoint("BOTTOM", f, "TOP", 0, 3) end
 	else
 		f:SetPoint("TOP", bar, "TOP", 0, -step)
-		if flip then f.time:SetPoint("LEFT", f, "RIGHT", 6, 0) else f.time:SetPoint("RIGHT", f, "LEFT", -6, 0) end
+	end
+	local textPos = TextPos()
+	SetShown(f.time, textPos ~= "NONE")
+	for _, pos in ipairs(TEXT_POSITIONS) do
+		if pos.key == textPos and pos.anchor then
+			local point, iconPoint, x, y = unpack(pos.anchor)
+			f.time:SetPoint(point, f, iconPoint, x, y)
+		end
 	end
 end
 
@@ -501,6 +556,6 @@ SlashCmdList["KINGSNTHINGS"] = function(msg)
 		Log("/knt on|off - show or hide the bar")
 		Log("/knt toggle - switch between the two")
 		Log("/knt reset - move the bar to the screen centre")
-		Log("Shift-drag the bar to move it, right-click it for layout, text side and sizes.")
+		Log("Shift-drag the bar to move it, right-click it for layout, text position and sizes.")
 	end
 end

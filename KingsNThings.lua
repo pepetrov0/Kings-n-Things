@@ -343,6 +343,23 @@ local function Skin(f)
 	end
 end
 
+-- 3.3.5 can leave children beneath their parent: take the leader's strata and level (one up
+-- if it is the parent) and restack them all. leader == frame restacks in place.
+local function Follow(frame, leader)
+	local function Place(f, strata, level)
+		local old, children, offsets = f:GetFrameLevel(), { f:GetChildren() }, {}
+		for i, child in ipairs(children) do -- read before moving anything
+			offsets[i] = child:GetFrameLevel() - old
+			-- backdrops (ElvUI's, or marked .below) belong underneath
+			if child ~= f.backdrop and not child.below then offsets[i] = math.max(offsets[i], 1) end
+		end
+		f:SetFrameStrata(strata)
+		f:SetFrameLevel(level)
+		for i, child in ipairs(children) do Place(child, strata, math.max(level + offsets[i], 0)) end
+	end
+	Place(frame, leader:GetFrameStrata(), leader:GetFrameLevel() + (frame:GetParent() == leader and 1 or 0))
+end
+
 local function BuildBar()
 	bar = CreateFrame("Frame", "KingsNThingsBar", UIParent)
 	Size(bar, IconSize(), IconSize())
@@ -381,6 +398,7 @@ local function BuildBar()
 		bar:SetPoint(db.pos[1], UIParent, db.pos[2], db.pos[3], db.pos[4])
 	end
 	bar:Hide()
+	bar:HookScript("OnShow", function(self) Follow(self, ElvUI_Bar1 or MainMenuBar) end)
 end
 
 -- dead centre of the screen
@@ -431,6 +449,7 @@ local function GetBarIcon(i)
 	end)
 	f:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	barIcons[i] = f
+	Follow(bar, bar)
 	return f
 end
 
